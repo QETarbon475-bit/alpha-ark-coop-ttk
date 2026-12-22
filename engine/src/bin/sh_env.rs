@@ -265,6 +265,8 @@ fn main() {
     let greedy = get(5, "0") == "1";
     let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     let jobs: usize = get(6, &(1.max(10.min(cpus.saturating_sub(4)))).to_string()).parse().unwrap();
+    // LAB_SEEDS=<file>: the matches' seeds, one per line, in place of seed0 + i (the 复奏 study)
+    let seeds: Option<Arc<Vec<u32>>> = std::env::var("LAB_SEEDS").ok().filter(|f| !f.is_empty()).map(|f| std::fs::read_to_string(&f).expect("LAB_SEEDS").split_whitespace().map(|x| x.parse().expect("LAB_SEEDS")).collect()).map(Arc::new);
     if out.is_empty() || mode != "policy" || net.is_empty() { eprintln!("usage: sh_env <out_dir> policy <games> <seed0> <net> [greedy=0] [jobs]  (policy mode with a net only)"); std::process::exit(2); }
     // ECON_MODE: mode_single_20 (default), or a co-op mode (联合模拟, crate::coop: four seats played by the net, ECON_REAL=1;
     // ported and checked for 终极模拟 mode_multi_abyss); a co-op game writes one games[] entry per seat
@@ -313,12 +315,12 @@ fn main() {
     let done = Arc::new(AtomicUsize::new(0));
     let mut hs = vec![];
     for _ in 0..jobs.max(1).min(games.max(1)) {
-        let (sh, cfg, slots, next, done) = (sh.clone(), cfg.clone(), slots.clone(), next.clone(), done.clone());
+        let (sh, cfg, slots, next, done, seeds) = (sh.clone(), cfg.clone(), slots.clone(), next.clone(), done.clone(), seeds.clone());
         hs.push(std::thread::spawn(move || loop {
             let i = next.fetch_add(1, Ordering::SeqCst);
             if i >= games { break; }
             // ECON_COOP_DUP=1 (co-op): game i is rotation i % 4 of the deal on seed seed0 + i / 4 (crate::coop::dup_bands)
-            let (seed, rot) = if dup { (seed0 + (i / 4) as u32, Some(i % 4)) } else { (seed0 + i as u32, None) };
+            let (seed, rot) = if dup { (seed0 + (i / 4) as u32, Some(i % 4)) } else { (seeds.as_ref().and_then(|v| v.get(i).copied()).unwrap_or(seed0 + i as u32), None) };   // LAB_SEEDS
             let tp = stronghold_rs::tprof::start();
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if coop { stronghold_rs::coop::run_coop_dup(&sh, &cfg, seed, rot) } else { vec![run_game(&sh, &cfg, seed, None)] }))
                 .map_err(|e| e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "panic".into()));
