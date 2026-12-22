@@ -8,8 +8,8 @@ kill time and our seat's share of its damage.
 Few matches (tens per iteration, upstream uses thousands), so:
   · every update uses all matches so far. pi0 = the net at the update's start; a step's weight is min(pi0 / behaviour, WMAX): it
     corrects for older nets and for the matches steered by guide.json;
-  · the critic is the base net's own value (recorded by JS), refitted per round as a + b · v to this reward by ridge regression, each
-    match with the fit of the other folds. The value head is not trained: a small loss holds it at the base net's value, so
+  · the critic is the base net's own value (recorded by JS), standardised within each round and refitted to this reward by
+    ridge regression (two weights), each match with the fit of the other folds. The value head is not trained: a small loss holds it at the base net's value, so
     whatever reads the exported net's value (the core choice) keeps working;
   · the reward is taken relative to the mean of its hidden boss (the boss is drawn at random and decides much of the kill time);
   · KL to the base net on top of the clip, and the update stops when the policy has moved KL_STOP from pi0.
@@ -25,6 +25,7 @@ from model import AttnNet  # noqa: E402
 E = lambda k, d: type(d)(os.environ.get(k, d))
 LR, EPOCHS, MB, CLIP, LAM = E('TTK_LR', 3e-5), E('TTK_EPOCHS', 3), E('TTK_MB', 512), 0.2, E('TTK_LAM', 0.95)
 ENT, KLB, VK, WMAX, KL_STOP = E('TTK_ENT', 0.001), E('TTK_KLB', 0.01), E('TTK_VK', 0.5), E('TTK_WMAX', 2.0), E('TTK_KL_STOP', 0.02)
+RIDGE = E('TTK_RIDGE', 20.0)
 BASE = os.environ.get('TTK_BASE') or os.path.join(ROOT, 'models/econ-v0.3.1.pt')
 T_REF = 150.0   # s: the overtime drain starts here
 torch.set_num_threads(E('TTK_THREADS', 4))
@@ -111,22 +112,21 @@ def targets(D):
     for b in np.unique(boss): k = boss == b; adj[k] -= mu + (R[k] - mu).sum() / (k.sum() + 4)
     sd = adj.std() + 1e-6; y = adj / sd
     G = len(D.games); gid = np.repeat(np.arange(G), [g['n'] for g in D.games]); fold = np.random.default_rng(0).permutation(G) % 5
-    v = D.v; V = np.zeros(D.N)
-    vm, vs = v.mean(), v.std() + 1e-6; x = (v - vm) / vs; rnd = np.clip(D.rnd, 1, 16)
-    def feats(i):   # global a + b·v, plus per-round deviations under a stronger ridge
-        F = np.zeros((len(i), 2 + 32)); F[:, 0] = 1; F[:, 1] = x[i]; F[np.arange(len(i)), 1 + rnd[i]] = 1; F[np.arange(len(i)), 17 + rnd[i]] = x[i]; return F
-    w = 1.0 / np.maximum(1, np.array([g['n'] for g in D.games]))[gid]   # every match weighs the same
-    reg = np.diag([1e-3, 0.5] + [1.0] * 32)
+    # the critic: the base value standardised within its round, one slope and its trend over the rounds, strong ridge. (On the first
+    # 40 matches, 5 folds: explained variance +0.09; an own intercept and slope for every round overfits, −0.2.)
+    v = D.v; V = np.zeros(D.N); rnd = np.clip(D.rnd, 1, 16); x = np.zeros(D.N)
+    for q in np.unique(rnd): k = rnd == q; x[k] = (v[k] - v[k].mean()) / (v[k].std() + 1e-6)
+    F = np.stack([x, x * rnd / 15], 1); w = 1.0 / np.maximum(1, np.array([g['n'] for g in D.games]))[gid]   # every match weighs the same
     for f in range(5):
-        tr, te = np.nonzero(fold[gid] != f)[0], np.nonzero(fold[gid] == f)[0]
-        F = feats(tr); c = np.linalg.solve(F.T @ (F * w[tr][:, None]) + reg, F.T @ (w[tr] * y[gid[tr]])); V[te] = feats(te) @ c
+        tr, te = fold[gid] != f, fold[gid] == f
+        A = F[tr]; c = np.linalg.solve(A.T @ (A * w[tr][:, None]) + RIDGE * np.eye(2), A.T @ (w[tr] * y[gid[tr]])); V[te] = F[te] @ c
     adv = np.zeros(D.N, np.float32)
     for i, g in enumerate(D.games):
         s, n, last = g['start'], g['n'], 0.0
         for t in range(n - 1, -1, -1):
             d = (V[s + t + 1] if t + 1 < n else y[i]) - V[s + t]; last = d + LAM * last; adv[s + t] = last
-    late = D.rnd >= 12
-    ev = lambda k: 1 - np.var(y[gid[k]] - V[k]) / max(np.var(y[gid[k]]), 1e-9) if k.any() else float('nan')
+    late = D.rnd >= 12   # explained variance out of fold, every match weighing the same (0 = no better than a constant)
+    ev = lambda k: 1 - (w * (y[gid] - V) ** 2)[k].sum() / max((w * y[gid] ** 2)[k].sum(), 1e-9) if k.any() else float('nan')
     rep = dict(matches=G, steps=D.N, R=round(float(R.mean()), 3), R_sd=round(float(R.std()), 3), sd_adj=round(float(sd), 3), ev=round(float(ev(np.ones(D.N, bool))), 3), ev_late=round(float(ev(late)), 3))
     return adv, rep
 
