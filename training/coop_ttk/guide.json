@@ -1,6 +1,6 @@
 {
   "_doc": "The player's guide sheets (8 images, 2026-12-22) as operator ids of act3autochess@V3_1_1. Portraits were matched to operators by tier + covenant + the trait text printed next to them; 'unsure' lists portraits that could not be matched with confidence and are not used. stack = 叠层干员, small = 搭配小盟约, carry = 输出终端. coop_ttk.mjs uses it only to steer exploration in half of the training matches (never in evaluation).",
-  "strong": { "without": "lethaniaShip", "scale": 5 },
+  "strong": null,
   "main": {
     "kazimierzShip": { "stack": ["1_04", "2_06", "3_12", "5_24", "6_05"], "small": ["2_11", "5_06", "6_20"], "carry": ["4_13"] },
     "sargonShip": { "stack": ["5_23", "5_06", "1_02", "2_03", "4_08"], "small": ["4_18", "4_24", "3_26", "5_25", "6_10", "6_01", "3_02", "5_08"], "carry": ["6_09"] },
