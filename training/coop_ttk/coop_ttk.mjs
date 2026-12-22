@@ -42,8 +42,8 @@ if (!isMainThread) {
   // guide.json as a logit bonus on the behaviour policy: towards the leading main covenant's 叠层 / 输出 / 小盟约 operators, their
   // equipment, and a 变形同构体 pairing that activates or upgrades a covenant. The trainer corrects for it (importance weights).
   // guide.json "strong": in a match whose bans hold the covenant `without` (the net's one main covenant is 莱塔尼亚: with it banned it
-  // plays small covenants only), the bonus is × `scale`, the leading covenant is kept once two of its operators are owned, and its
-  // operators are also pulled onto the field: enough to really play a guide line-up.
+  // plays small covenants only), the bonus is × `scale`, the leading covenant is kept from round 5 on once three of its operators are
+  // owned (kept earlier, the shop often never brings the rest), and its operators are also pulled onto the field.
   const GJ = JSON.parse(fs.readFileSync(path.join(ROOT, 'training/coop_ttk/guide.json'), 'utf8')), GUIDE = GJ.main, STRONG = GJ.strong || null;
   const strongIn = (m) => !!(STRONG && (m.disabledBonds || []).includes(STRONG.without));
   const short = (id) => /^chess_char_(\d_\d\d)/.exec(id || '')?.[1] || null;
@@ -54,7 +54,7 @@ if (!isMainThread) {
     for (const b of Object.keys(GUIDE)) { const s = ps.bonds?.[b]; if (!s || (m.disabledBonds || []).includes(b)) continue; const w = (s.count || 0) * 10 + (s.active ? 20 : 0) + (s.layers || 0) / 5; if (w > best) { best = w; lead = b; } }
     const S = AI.stateOf(ps), X = strongIn(m) ? STRONG.scale : 1, own = (b) => new Set(ps.allChess().filter((p) => (gd.chess(p.id)?.bonds || []).includes(b)).map((p) => gd.baseIdOf(p.id))).size;
     if (X > 1) {
-      if (!S.guideLead) { const o = Object.keys(GUIDE).filter((b) => !(m.disabledBonds || []).includes(b)).map((b) => [own(b), b]).sort((a, b) => b[0] - a[0])[0]; if (o) { lead = o[1]; if (o[0] >= 2) S.guideLead = lead; } }
+      if (!S.guideLead) { const o = Object.keys(GUIDE).filter((b) => !(m.disabledBonds || []).includes(b)).map((b) => [own(b), b]).sort((a, b) => b[0] - a[0])[0]; if (o && o[0]) { lead = o[1]; if (o[0] >= 3 && m.round >= 5) S.guideLead = lead; } }
       else lead = S.guideLead;
     }
     if (!lead) return null;
