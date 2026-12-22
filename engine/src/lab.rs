@@ -9,6 +9,11 @@
 //!     levelMax [[round, level], …]: from that round on, never past that level (the last entry that applies counts)
 //!     mergeCap n: a purchase that would finish an operator merge is refused once n were made this round
 //!     mergeLvl [[round, level], …]: from that round on, no purchase finishes a merge below that shop level
+//!     pairUp   [last round, hold]: at shop level 1, with two copies owned and the third on the shelf, level up first and buy it then, when
+//!              the funds are enough for both; hold 1: when they are not, leave it, spend the rest and freeze the shop for the next round
+//!     link     {"3_16": {"4_27": x, "*": x}}: x on pointing that operator's front / behind trait at the other
+//!     when     [covenant …]: the rules hold only in matches where none of these is banned
+//!     from     round: … and only from that round on
 //!     elites   {"4_02": n}: no more copies of that operator once n elites of it are owned
 //!     mergeUp  1: a merge waits while a level-up is affordable
 //!     item     {"item key": {"4_02": x, "*": x}}: x on giving that item to that operator (* = anyone else)
@@ -72,8 +77,14 @@ pub fn bend(g: &Game, phase: &str, cands: &[Cand], logits: &mut [f32]) {
         }
     }
     let ru = match rules() { Some(r) => r, _ => return };
+    if ru["when"].as_array().map(|a| a.iter().any(|n| g.disabled_bonds.iter().any(|b| g.d.bonds[*b as usize].name.as_str() == n.as_str().unwrap_or("")))).unwrap_or(false) || g.round < ru["from"].as_i64().unwrap_or(0) { return; }
     let econ = phase == "econ" || phase == "offer";
     let can_level = cands.iter().any(|c| c.act == Act::Level);
+    // pairUp: what is on the shelf that would finish a merge, at the least price
+    let third = if econ { g.shop.slots.iter().flatten().filter(|s| !s.sold && s.kind == Kind::Chess && finishes(g, s.id)).map(|s| g.d.ch(s.id).price.unwrap_or(2.0)).fold(f64::INFINITY, f64::min) } else { f64::INFINITY };
+    let pu = ru["pairUp"].as_array().filter(|a| phase == "econ" && g.round <= a[0].as_i64().unwrap_or(0) && third.is_finite());
+    let (now, hold) = match pu { Some(a) if g.shop.level == 1 => { let y = can_level && g.funds >= g.shop.upgrade_price + third; (y, !y && a[1].as_i64() == Some(1)) } _ => (false, false) };
+    let other = cands.iter().any(|c| matches!(c.act, Act::Buy(_)) && chess_of(g, &c.act).map(|id| !finishes(g, id)).unwrap_or(false));
     for (k, c) in cands.iter().enumerate() {
         let mut x = num(&ru["kind"], c.act.kind());
         if let Some(id) = chess_of(g, &c.act) {
@@ -98,8 +109,23 @@ pub fn bend(g: &Game, phase: &str, cands: &[Cand], logits: &mut [f32]) {
                 let ik = g.piece(*i).map(|p| key(&g.d.it(p.id).id).to_string()).unwrap_or_default();
                 if let Some(m) = ru["item"].get(&ik) { let ck = g.piece(*t).filter(|p| p.kind == Kind::Chess).map(|p| key(&g.d.ch(p.id).id).to_string()).unwrap_or_default(); x += if m.get(&ck).is_some() { num(m, &ck) } else { num(m, "*") }; }
             }
+            Act::Link(s, t) => {
+                let ck = |u: u32| g.piece(u).filter(|p| p.kind == Kind::Chess).map(|p| key(&g.d.ch(p.id).id).to_string()).unwrap_or_default();
+                if let Some(m) = ru["link"].get(&ck(*s)) { x += if m.get(&ck(*t)).is_some() { num(m, &ck(*t)) } else { num(m, "*") }; }
+            }
             Act::Diy(ti, ci) => if let (Some(m), Some(n)) = (ru.get("diy"), diy_name(*ti, *ci)) { x += num(m, &n); },
             _ => {}
+        }
+        if pu.is_some() {
+            let fin = matches!(c.act, Act::Buy(_)) && chess_of(g, &c.act).map(|id| finishes(g, id)).unwrap_or(false);
+            x += match &c.act {
+                Act::Level if now => 200.0,
+                Act::Buy(_) if fin => if hold { -200.0 } else if g.shop.level == 2 { 200.0 } else { 0.0 },
+                Act::Refresh | Act::End if hold && cands.iter().any(|c| c.act == Act::Freeze) => -200.0,
+                Act::Freeze if hold && !other => 200.0,
+                Act::Sell(u) if g.piece(*u).filter(|p| p.kind == Kind::Chess && !g.d.ch(p.id).is_golden).map(|p| g.board.v.iter().map(|x| &x.1).chain(g.hand.iter().flatten()).filter(|q| q.id == p.id && q.kind == Kind::Chess).count() >= 2).unwrap_or(false) => -200.0,
+                _ => 0.0,
+            };
         }
         logits[k] += x;
     }
