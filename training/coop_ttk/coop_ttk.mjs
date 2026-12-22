@@ -41,20 +41,30 @@ if (!isMainThread) {
   } });
   // guide.json as a logit bonus on the behaviour policy: towards the leading main covenant's 叠层 / 输出 / 小盟约 operators, their
   // equipment, and a 变形同构体 pairing that activates or upgrades a covenant. The trainer corrects for it (importance weights).
-  const GUIDE = JSON.parse(fs.readFileSync(path.join(ROOT, 'training/coop_ttk/guide.json'), 'utf8')).main;
+  // guide.json "strong": in a match whose bans hold the covenant `without` (the net's one main covenant is 莱塔尼亚: with it banned it
+  // plays small covenants only), the bonus is × `scale`, the leading covenant is kept once two of its operators are owned, and its
+  // operators are also pulled onto the field: enough to really play a guide line-up.
+  const GJ = JSON.parse(fs.readFileSync(path.join(ROOT, 'training/coop_ttk/guide.json'), 'utf8')), GUIDE = GJ.main, STRONG = GJ.strong || null;
+  const strongIn = (m) => !!(STRONG && (m.disabledBonds || []).includes(STRONG.without));
   const short = (id) => /^chess_char_(\d_\d\d)/.exec(id || '')?.[1] || null;
   const MO = 48;   // cands.mjs MORPH_OFF (the 变形同构体 block of an EQUIP candidate: 0 grant, 1 new, 3 live, 5 activates, 6 tierUp, 7 extends)
   function guidePrior(m, ps, phase, cands) {
     const gd = ps.gd || m.gd;
     let lead = null, best = 0;
     for (const b of Object.keys(GUIDE)) { const s = ps.bonds?.[b]; if (!s || (m.disabledBonds || []).includes(b)) continue; const w = (s.count || 0) * 10 + (s.active ? 20 : 0) + (s.layers || 0) / 5; if (w > best) { best = w; lead = b; } }
+    const S = AI.stateOf(ps), X = strongIn(m) ? STRONG.scale : 1, own = (b) => new Set(ps.allChess().filter((p) => (gd.chess(p.id)?.bonds || []).includes(b)).map((p) => gd.baseIdOf(p.id))).size;
+    if (X > 1) {
+      if (!S.guideLead) { const o = Object.keys(GUIDE).filter((b) => !(m.disabledBonds || []).includes(b)).map((b) => [own(b), b]).sort((a, b) => b[0] - a[0])[0]; if (o) { lead = o[1]; if (o[0] >= 2) S.guideLead = lead; } }
+      else lead = S.guideLead;
+    }
     if (!lead) return null;
     const g = GUIDE[lead];
-    const val = (id) => { const k = short(id); return !k ? 0 : g.carry.includes(k) ? 0.7 : g.stack.includes(k) ? 0.6 : g.small.includes(k) ? 0.3 : 0; };
+    const val = (id) => { const k = short(id); const v = !k ? 0 : g.carry.includes(k) ? 0.7 : g.stack.includes(k) ? 0.6 : g.small.includes(k) ? 0.3 : 0; return X > 1 ? X * Math.max(v, (gd.chess(id)?.bonds || []).includes(lead) ? 0.5 : 0) : v; };
     const elite = new Set(ps.allChess().filter((p) => gd.isGolden(p.id)).map((p) => gd.baseIdOf(p.id)));
     return cands.map((c) => {
       const a = c.act;
       if (a.kind === 'buy' || a.kind === 'offer') { const s = a.kind === 'buy' ? ps.shop.slots[a.idx] : ps.offers?.[0]?.slots?.[a.idx]; return s?.kind === 'chess' && !elite.has(gd.baseIdOf(s.id)) ? val(s.id) : 0; }
+      if (X > 1 && a.kind === 'field') { const p = ps.find(a.uid)?.piece; return p?.kind === 'chess' ? 0.6 * val(p.id) : 0; }
       if (a.kind === 'sell' || a.kind === 'bench') { const p = ps.find(a.uid)?.piece; return p?.kind === 'chess' ? -0.6 * val(p.id) : 0; }
       if (a.kind === 'equip') {
         const p = ps.find(a.target)?.piece, k = short(p?.id), d = c.dyn;
@@ -126,7 +136,7 @@ if (!isMainThread) {
       const head = Object.entries(parts).map(([k, v]) => [k, v.constructor.name, v.length]);
       const f = path.join(cfg.out, 'traj', `${seed}.bin`), h = Buffer.from(JSON.stringify(head) + '\n');
       fs.writeFileSync(f, Buffer.concat([h, ...Object.values(parts).map((v) => Buffer.from(v.buffer, v.byteOffset, v.byteLength))]));
-      rec.steps = parts.a.length; rec.guide = !!S.prior;
+      rec.steps = parts.a.length; rec.guide = S.prior ? (strongIn(m) ? 'strong' : true) : false; rec.lead = S.guideLead || null;
     }
     try { m.dispose(); } catch { /* done */ }
     return rec;
