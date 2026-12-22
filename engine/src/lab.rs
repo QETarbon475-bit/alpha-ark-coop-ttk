@@ -13,7 +13,7 @@
 //!              the funds are enough for both; hold 1: when they are not, leave it, spend the rest and freeze the shop for the next round
 //!     link     {"3_16": {"4_27": x, "*": x}}: x on pointing that operator's front / behind trait at the other
 //!     when     [covenant …]: the rules hold only in matches where none of these is banned
-//!     from     round: … and only from that round on
+//!     from     round: … and only from that round on; to, then: after that round these rules in their place
 //!     elites   {"4_02": n}: no more copies of that operator once n elites of it are owned
 //!     mergeUp  1: a merge waits while a level-up is affordable
 //!     item     {"item key": {"4_02": x, "*": x}}: x on giving that item to that operator (* = anyone else)
@@ -78,6 +78,7 @@ pub fn bend(g: &Game, phase: &str, cands: &[Cand], logits: &mut [f32]) {
     }
     let ru = match rules() { Some(r) => r, _ => return };
     if ru["when"].as_array().map(|a| a.iter().any(|n| g.disabled_bonds.iter().any(|b| g.d.bonds[*b as usize].name.as_str() == n.as_str().unwrap_or("")))).unwrap_or(false) || g.round < ru["from"].as_i64().unwrap_or(0) { return; }
+    let ru = if ru["to"].as_i64().map(|t| g.round > t).unwrap_or(false) { &ru["then"] } else { ru };
     let econ = phase == "econ" || phase == "offer";
     let can_level = cands.iter().any(|c| c.act == Act::Level);
     // pairUp: what is on the shelf that would finish a merge, at the least price
