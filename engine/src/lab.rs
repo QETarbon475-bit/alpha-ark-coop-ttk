@@ -77,8 +77,11 @@ pub fn bend(g: &Game, phase: &str, cands: &[Cand], logits: &mut [f32]) {
         }
     }
     let ru = match rules() { Some(r) => r, _ => return };
-    if ru["when"].as_array().map(|a| a.iter().any(|n| g.disabled_bonds.iter().any(|b| g.d.bonds[*b as usize].name.as_str() == n.as_str().unwrap_or("")))).unwrap_or(false) || g.round < ru["from"].as_i64().unwrap_or(0) { return; }
-    let ru = if ru["to"].as_i64().map(|t| g.round > t).unwrap_or(false) { &ru["then"] } else { ru };
+    let mut ru = ru;
+    loop {   // `then` may hold its own when / from / to / then
+        if ru["when"].as_array().map(|a| a.iter().any(|n| g.disabled_bonds.iter().any(|b| g.d.bonds[*b as usize].name.as_str() == n.as_str().unwrap_or("")))).unwrap_or(false) || g.round < ru["from"].as_i64().unwrap_or(0) { return; }
+        if ru["to"].as_i64().map(|t| g.round > t).unwrap_or(false) { ru = &ru["then"]; } else { break; }
+    }
     let econ = phase == "econ" || phase == "offer";
     let can_level = cands.iter().any(|c| c.act == Act::Level);
     // pairUp: what is on the shelf that would finish a merge, at the least price
