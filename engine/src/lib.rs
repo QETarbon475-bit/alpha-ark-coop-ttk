@@ -39,3 +39,4 @@ pub mod livefix;
 pub mod stake;
 pub mod theory;
 pub mod lab;
+pub mod labbot;

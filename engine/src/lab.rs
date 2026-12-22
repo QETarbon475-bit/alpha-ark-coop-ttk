@@ -8,10 +8,12 @@
 //!     levelMin [[round, level], …]: from that round on, level up first until the shop has that level
 //!     levelMax [[round, level], …]: from that round on, never past that level (the last entry that applies counts)
 //!     mergeCap n: a purchase that would finish an operator merge is refused once n were made this round
+//!     mergeLvl [[round, level], …]: from that round on, no purchase finishes a merge below that shop level
+//!     elites   {"4_02": n}: no more copies of that operator once n elites of it are owned
 //!     mergeUp  1: a merge waits while a level-up is affordable
 //!     item     {"item key": {"4_02": x, "*": x}}: x on giving that item to that operator (* = anyone else)
 //!     diy      {"name": x}: x on bringing that 自选 operator
-//!     card     {"text": x}: x on a 机变卡 whose id or name contains the text
+//!   LAB_BOT=<json>   the seat is played by the rules of crate::labbot in place of the net (LAB_BOT_R: in some rounds, LAB_BOT_K: some kinds of action)
 use std::cell::RefCell;
 use std::io::Write;
 use std::sync::OnceLock;
@@ -25,8 +27,10 @@ fn rules() -> &'static Option<Value> {
     static C: OnceLock<Option<Value>> = OnceLock::new();
     C.get_or_init(|| std::env::var("LAB").ok().filter(|s| !s.trim().is_empty()).map(|s| serde_json::from_str(&s).unwrap_or_else(|e| panic!("LAB: {}", e))))
 }
+/// LAB_BOT_K=field,bench: the rule player only makes these kinds of decisions
+fn kinds() -> &'static Option<Vec<String>> { static C: OnceLock<Option<Vec<String>>> = OnceLock::new(); C.get_or_init(|| std::env::var("LAB_BOT_K").ok().filter(|s| !s.is_empty()).map(|s| s.split(',').map(|x| x.to_string()).collect())) }
 #[derive(Default)]
-struct Rec { rounds: Vec<Value>, acts: Vec<String>, pre: Vec<String>, start: (i64, f64, f64, i64), tally: Vec<Value>, cards: Vec<Value>, merges0: i64 }
+struct Rec { rounds: Vec<Value>, acts: Vec<String>, seen: Vec<Value>, off: Vec<Value>, pre: Vec<String>, start: (i64, f64, f64, i64), tally: Vec<Value>, cards: Vec<Value>, merges0: i64 }
 thread_local! { static R: RefCell<Rec> = RefCell::new(Rec::default()); }
 
 fn on(g: &Game) -> bool { g.band_id.as_deref() == Some(BAND) }
@@ -54,17 +58,34 @@ fn chess_of(g: &Game, a: &Act) -> Option<u16> {
 
 /// LAB's additions to the logits of the 复奏 seat's decision
 pub fn bend(g: &Game, phase: &str, cands: &[Cand], logits: &mut [f32]) {
-    let ru = match rules() { Some(r) if on(g) => r, _ => return };
+    if !on(g) { return; }
+    let merged = R.with(|x| g.stats.merges - x.borrow().merges0);
+    match kinds() {
+        None => if crate::labbot::score(g, phase, cands, logits, merged) { return; },
+        // the rules take only these kinds of decisions: theirs first, the net's among the others
+        Some(ks) => {
+            let mut b = logits.to_vec(); let mine = |c: &Cand| ks.iter().any(|k| k == c.act.kind());
+            if crate::labbot::score(g, phase, cands, &mut b, merged) {
+                let top = (0..cands.len()).filter(|&i| mine(&cands[i]) && (phase == "offer" || b[i] > 1000.0)).max_by(|&i, &j| b[i].partial_cmp(&b[j]).unwrap());
+                for (i, c) in cands.iter().enumerate() { if Some(i) == top { logits[i] += 1000.0 } else if mine(c) { logits[i] -= 1000.0 } }
+            }
+        }
+    }
+    let ru = match rules() { Some(r) => r, _ => return };
     let econ = phase == "econ" || phase == "offer";
     let can_level = cands.iter().any(|c| c.act == Act::Level);
-    let merged = R.with(|x| g.stats.merges - x.borrow().merges0);
     for (k, c) in cands.iter().enumerate() {
         let mut x = num(&ru["kind"], c.act.kind());
         if let Some(id) = chess_of(g, &c.act) {
             let f = num(&ru["fav"], key(&g.d.ch(id).id));
             x += match c.act { Act::Sell(_) | Act::Bench(_) => -f, _ => f };
+            if let (Act::Buy(_) | Act::Offer(_), Some(n)) = (&c.act, ru["elites"][key(&g.d.ch(id).id)].as_i64()) {
+                let e = g.board.v.iter().map(|x| &x.1).chain(g.hand.iter().flatten()).filter(|p| p.kind == Kind::Chess && g.d.ch(p.id).is_golden && key(&g.d.ch(p.id).id) == key(&g.d.ch(id).id)).count() as i64;
+                if e >= n { x -= 100.0; }
+            }
             if matches!(c.act, Act::Buy(_)) && finishes(g, id) {
                 if let Some(n) = ru["mergeCap"].as_i64() { if merged >= n { x -= 100.0; } }
+                if at(ru.get("mergeLvl"), g.round).map(|l| g.shop.level < l).unwrap_or(false) { x -= 100.0; }
                 if can_level && ru["mergeUp"].as_i64() == Some(1) { x -= 100.0; }
             }
         }
@@ -92,6 +113,20 @@ fn diy_name(ti: usize, ci: usize) -> Option<String> { TAB.with(|x| x.borrow().an
 pub fn note(g: &Game, phase: &str, cands: &[Cand], a: usize) {
     if out().is_none() || !on(g) { return; }
     let act = &cands[a].act;
+    // the shop's operators: [name, normal copies owned, elites owned, bought, affordable], when bought or left behind
+    if matches!(act, Act::Offer(_)) || phase == "econ" && matches!(act, Act::Buy(_) | Act::Refresh | Act::End) {
+        let have = |id: u16, gold: bool| { let b = g.d.base_chess(id); g.board.v.iter().map(|x| &x.1).chain(g.hand.iter().flatten()).filter(|p| p.kind == Kind::Chess && g.d.base_chess(p.id) == b && g.d.ch(p.id).is_golden == gold).count() };
+        // a reward: [taken, [[name, normal copies owned, elites owned] …]]
+        if let Act::Offer(i) = act {
+            let o = &g.offers[0]; let v: Vec<Value> = o.slots.iter().map(|s| if s.kind == Kind::Chess { json!([cname(g, s.id), have(s.id, false), have(s.id, true)]) } else { json!([iname(g, s.id), 0, 0]) }).collect();
+            R.with(|x| x.borrow_mut().off.push(json!([i, v])));
+        }
+        let open = |i: usize| cands.iter().any(|c| c.act == Act::Buy(i));
+        let row = |i: usize, id: u16, b: i64| json!([cname(g, id), have(id, false), have(id, true), b, open(i) as i64]);
+        let v: Vec<Value> = if phase != "econ" { vec![] } else { g.shop.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().filter(|s| !s.sold && s.kind == Kind::Chess).map(|s| (i, s.id)))
+            .filter(|(i, _)| if let Act::Buy(j) = act { i == j } else { true }).map(|(i, id)| row(i, id, matches!(act, Act::Buy(_)) as i64)).collect() };
+        R.with(|x| x.borrow_mut().seen.extend(v));
+    }
     let slot = |kind: Kind, id: u16| if kind == Kind::Chess { cname(g, id) } else { iname(g, id) };
     let s = match act {
         Act::End => "结束".into(), Act::SkipOffer => "放弃奖励".into(), Act::Refresh => if g.shop.free_refreshes > 0 { "刷新(免费)".into() } else { "刷新".into() },
@@ -110,16 +145,16 @@ pub fn card(g: &Game, cards: &[Value], avail: &[usize], pick: usize) {
     R.with(|x| x.borrow_mut().cards.push(json!([g.round, nm(&cards[pick]), avail.iter().map(|i| nm(&cards[*i])).collect::<Vec<_>>()])));
 }
 pub fn begin() { R.with(|x| *x.borrow_mut() = Rec::default()); }
-pub fn prep_start(g: &Game) { if on(g) { R.with(|x| { let mut r = x.borrow_mut(); r.start = (g.shop.level, g.funds, g.lp, g.stats.refreshes); r.merges0 = g.stats.merges; r.acts.clear(); }); } }
+pub fn prep_start(g: &Game) { if on(g) { R.with(|x| { let mut r = x.borrow_mut(); r.start = (g.shop.level, g.funds, g.lp, g.stats.refreshes); r.merges0 = g.stats.merges; r.acts.clear(); r.seen.clear(); r.off.clear(); }); } }
 /// a round's record, after the layout
 pub fn prep_done(g: &Game) {
     if out().is_none() || !on(g) { return; }
     let board: Vec<Value> = g.board.v.iter().filter(|x| x.1.kind == Kind::Chess).map(|(k, p)| json!([key(&g.d.ch(p.id).id), cname(g, p.id), format!("{},{}", k.0, k.1), p.dir.map(|d| d.as_str()).unwrap_or(""), p.items.iter().map(|i| iname(g, i.id)).collect::<Vec<_>>()])).collect();
     let hand: Vec<String> = g.hand.iter().flatten().map(|p| pname(g, p.uid)).collect();
     let bonds: serde_json::Map<String, Value> = g.bonds.iter().enumerate().filter_map(|(i, b)| b.as_ref().filter(|s| s.active).map(|s| (g.d.bonds[i].name.clone(), json!([s.count, s.tier, s.layers])))).collect();
-    R.with(|x| { let mut r = x.borrow_mut(); let s = r.start; let acts = std::mem::take(&mut r.acts);
+    R.with(|x| { let mut r = x.borrow_mut(); let s = r.start; let acts = std::mem::take(&mut r.acts); let (seen, off) = (std::mem::take(&mut r.seen), std::mem::take(&mut r.off));
         let m = g.stats.merges - r.merges0;
-        r.rounds.push(json!({ "r": g.round, "lp": s.2, "lv": [s.0, g.shop.level], "f": [s.1, g.funds], "ref": g.stats.refreshes - s.3, "merges": m, "acts": acts, "board": board, "hand": hand, "bonds": bonds })); });
+        r.rounds.push(json!({ "r": g.round, "lp": s.2, "lv": [s.0, g.shop.level], "f": [s.1, g.funds], "ref": g.stats.refreshes - s.3, "merges": m, "acts": acts, "seen": seen, "off": off, "board": board, "hand": hand, "bonds": bonds })); });
 }
 /// the leader-pool damage per unit of the 复奏 seat [name, damage ÷ pool, hits]
 pub fn tally(b: &crate::sim::Battle, player: &str, pool: f64, hidden: bool) {
