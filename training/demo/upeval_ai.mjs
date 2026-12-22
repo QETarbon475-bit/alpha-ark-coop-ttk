@@ -108,7 +108,17 @@ export async function makeAI({ REPO, data, cfg }) {
       let mx = -Infinity; for (const x of logits) if (x > mx) mx = x;
       let z = 0, bv = -1; const e = new Float64Array(logits.length);
       for (let i = 0; i < logits.length; i++) { e[i] = Math.exp(logits[i] - mx); z += e[i]; if (e[i] > bv) { bv = e[i]; a = i; } }
+      // cfg.sample (training/coop_ttk): draw from the policy instead of the argmax, on the seat's own stream
+      // S.prior(m, ps, phase, cands) → a logit bonus per candidate or null: the behaviour policy then, its own logp recorded next to the net's
+      let lb = null;
+      if (S.rng) {
+        const bon = S.prior ? S.prior(m, ps, phase, cands) : null;
+        const q = bon ? e.map((x, i) => x * Math.exp(bon[i])) : e; let zq = 0; for (const x of q) zq += x;
+        let u = S.rng() * zq; a = logits.length - 1; for (let i = 0; i < logits.length; i++) { u -= q[i]; if (u < 0) { a = i; break; } }
+        lb = Math.log(q[a] / zq);
+      }
       v = value; p = e[a] / z;
+      if (S.record) S.record(m, phase, tk, cands, a, Math.log(p), value, lb);
     }
     if (cfg.logSteps) S.steps.push([m.round, phase, cands.length, a]);
     return { a, v, p };
@@ -280,7 +290,7 @@ export async function makeAI({ REPO, data, cfg }) {
     return open.length > 0 && open.every((s) => ps.handSlot(s.kind) < 0);
   };
   function* prepBegin(m, ps) {
-    m.botRehearsal = 0;
+    if (!cfg.keepRehearsal) m.botRehearsal = 0;   // co-op: the server bots on the other seats keep their rehearsals
     const S = stateOf(ps);
     S.st = { refreshes: 0, buys: 0, sells: 0, steps: 0 };
     S.lastScore = (() => { try { return scoreNow(m, ps); } catch { return null; } })();
@@ -314,7 +324,7 @@ export async function makeAI({ REPO, data, cfg }) {
       } else { rec.fails++; if (++fails > 12) break; }
       if (steps % 6 === 0) yield;
     }
-    rec.endFunds = ps.funds;
+    rec.endFunds = ps.funds; rec.lvlEnd = ps.shop.level; rec.cnt = [S.st.buys, S.st.sells, S.st.refreshes];
     yield* layoutOnly(m, ps);
     return null;
   }
