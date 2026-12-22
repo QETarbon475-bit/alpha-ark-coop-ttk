@@ -3,7 +3,7 @@
 [Archettto/alpha-ark](https://github.com/Archettto/alpha-ark) v0.3.1（`48cda56`）的修改版，2026-12-22 起修改，许可证与原项目相同。
 目标：四人联合模拟 终极模拟里，由复奏加三个服务器自带 AI 出战，**更快击杀隐秘 boss，并尽量提高自己的伤害占比**。
 
-**状态：训练代码已完成，训练尚未完成，还没有新模型，也没有效果数据。**
+**状态：已完成 200 局训练，击杀时间没有提升，仍建议使用 v0.3.1 权重。** 数据和分析见 [training/coop_ttk/RESULT.md](training/coop_ttk/RESULT.md)。
 
 相对原项目的改动：
 
