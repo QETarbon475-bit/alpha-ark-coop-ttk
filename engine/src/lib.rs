@@ -38,3 +38,4 @@ pub mod realfix;
 pub mod livefix;
 pub mod stake;
 pub mod theory;
+pub mod lab;

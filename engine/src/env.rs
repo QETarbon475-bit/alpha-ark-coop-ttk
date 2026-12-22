@@ -1043,6 +1043,7 @@ pub(crate) fn decide(g: &mut Game, sh: &Shared, cfg: &Cfg, ctx: &crate::econ::ca
                 if let Some(cid) = cid { if g.d.chess.get(cid as usize).map(|ch| ch.bonds.contains(&bid)).unwrap_or(false) { logits[k] += bias * w; } }
             }
         }
+        crate::lab::bend(g, phase, cands, &mut logits);
         crate::tprof::stop(tp, crate::tprof::FWD);
         let mut rnd = || rs.next();
         let (mut a, logp) = policy::sample(&logits, &mut rnd, cfg.greedy);
@@ -1060,6 +1061,7 @@ pub(crate) fn decide(g: &mut Game, sh: &Shared, cfg: &Cfg, ctx: &crate::econ::ca
             "obs": nz, "a": a, "logp": logp, "value": value as f64, "logits": logits.as_ref().map(|l| l.iter().map(|x| *x as f64).collect::<Vec<_>>()), "st": g.state_json(&sh.tabs)}).to_string());
     }
     *dec_n += 1;
+    crate::lab::note(g, phase, cands, a);
     let (tok, lg) = if crate::econ::tokens::on() { (tok.map(Box::new), logits.unwrap_or_else(|| vec![0.0; cands.len()])) } else { (None, vec![]) };
     steps.push(Step { obs, cands: cands.to_vec(), a: a as i16, logp: logp as f32, value, round: g.round as i16, phi: phi as f32, tok, lg });
     a

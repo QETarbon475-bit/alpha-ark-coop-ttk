@@ -643,6 +643,7 @@ fn run_boss_round(c: &mut Coop, sim: &SimCtx, pairs: &[Vec<usize>], hidden: bool
         for &i in g {
             let pp = b.result.as_ref().and_then(|r| r.get("perPlayer")).and_then(|x| x.get(pid(i))).cloned().unwrap_or(Value::Null);
             let bd = pp.get("bossDamage").and_then(|x| x.as_f64()).unwrap_or(0.0);
+            if c.seats[i].band_id.as_deref() == Some(crate::lab::BAND) { crate::lab::tally(b, pid(i).as_ref(), max_hp, hidden); }
             dmg[i] = if bd.is_finite() { crate::jsmath::max(0.0, bd) / max_hp } else { 0.0 };
             c.take(i);
             crate::teach::finish_final_seat(&mut c.seats[i], victory, &pp);
@@ -701,6 +702,7 @@ pub fn interleave_prep(alive: &[usize], seed: u32, round: i64, mut step: impl Fn
 /// the start of a seat's prep (the policy's state for it)
 fn prep_begin(g: &mut Game, sh: &Shared, sr: &mut SeatRun, r: i64) {
     sr.st = St::default();
+    crate::lab::prep_start(g);
     sr.last = Some(g.score_lineup(&sh.tabs, &sh.score, enemies_now(g)));
     if g.alive { sr.lp_real.push(vec![json!(r), jn(g.lp)]); }
 }
@@ -779,6 +781,7 @@ fn prep_finish(g: &mut Game, sh: &Shared, cfg: &Cfg, sr: &mut SeatRun, r: i64) {
     if let Some(last) = sr.lp_real.last_mut() { if last[0] == json!(r) { last.extend([json!(g.shop.level), json!(g.deploy_count()), json!(g.deploy_cap())]); } }
     let sc = g.score_lineup(&sh.tabs, &sh.score, enemies_now(g));
     sr.scores.push((r, sc.total, sc.dmg, sc.surv, sc.pen));
+    crate::lab::prep_done(g);
     sr.phi = cfg.phi * sc.total;
 }
 
@@ -803,6 +806,7 @@ fn run_coop_ex<'d>(sh: &'d Shared, cfg: &Cfg, seed: u32, mut capture: Option<Cap
     let _blend = crate::teach::BlendGuard::new(seed);
     let sim = crate::env::sim_ctx();
     let mut c = Coop::new(d, seed);
+    crate::lab::begin();
     c.set_all(|g| g.real_battles = true);
     let base = c.seats[0].obs_base_size(); let ext = Game::extra_size(&sh.tabs); let ban = Game::ban_size(&sh.tabs);
     let pol = sh.policy.as_ref();
@@ -840,6 +844,7 @@ fn run_coop_ex<'d>(sh: &'d Shared, cfg: &Cfg, seed: u32, mut capture: Option<Cap
     // ---- CUSTOM_CHECK (选择自编, ECON_DIY): each seat's bring, in seat order
     if cfg.diy {
         let tab = sh.diy.expect("ECON_DIY=1 without the 自选 table");
+        crate::lab::set_tab(Some(tab));
         for i in 0..SEATS {
             c.take(i);
             let _act = Acting::new(i, &nets, &snaps, &eps);
@@ -922,6 +927,7 @@ fn run_coop_ex<'d>(sh: &'d Shared, cfg: &Cfg, seed: u32, mut capture: Option<Cap
                         match cands[a].act { Act::Card(k) => k, _ => available[0] }
                     };
                     taken.push(pick);
+                    crate::lab::card(g, &cards, &available, pick);
                     let card = cards[pick].clone();
                     g.apply_card(&card);
                 }
@@ -1068,6 +1074,7 @@ fn run_coop_ex<'d>(sh: &'d Shared, cfg: &Cfg, seed: u32, mut capture: Option<Cap
             if !coop_pool().is_empty() { co.insert("net".into(), json!(match pool_ix[i] { Some(k) => format!("pool:{}", k), None => "cur".to_string() })); }
             if let Some(r) = dup { co.insert("dup".into(), json!(r)); co.insert("dupSeed".into(), json!(seed)); }
         }
+        crate::lab::finish(g, i, &v);
         let diy = sr.diy_out.map(|(picks, nsteps)| json!({ "picks": picks, "steps": nsteps, "stock": g.diy_stock_json() }));
         outs.push(GameOut { seed, hard_ban: false, rounds: g.round, scores: sr.scores, err: None, bounty: g.econ_bounty, steps: sr.steps, trace: sr.tr, obs_dim,
             pdata: vec![], lp_track: vec![], teach: vec![], fin: None, score_cut: None, real: Some(v.to_string()), r_real: Some(r_real), band: g.band_id.clone().unwrap_or_default(),
