@@ -1,0 +1,13 @@
+{
+  "_doc": "The player's guide sheets (8 images, 2026-12-22) as operator ids of act3autochess@V3_1_1. Portraits were matched to operators by tier + covenant + the trait text printed next to them; 'unsure' lists portraits that could not be matched with confidence and are not used. stack = 叠层干员, small = 搭配小盟约, carry = 输出终端. coop_ttk.mjs uses it only to steer exploration in half of the training matches (never in evaluation).",
+  "main": {
+    "kazimierzShip": { "stack": ["1_04", "2_06", "3_12", "5_24", "6_05"], "small": ["2_11", "5_06", "6_20"], "carry": ["4_13"] },
+    "sargonShip": { "stack": ["5_23", "5_06", "1_02", "2_03", "4_08"], "small": ["4_18", "4_24", "3_26", "5_25", "6_10", "6_01", "3_02", "5_08"], "carry": ["6_09"] },
+    "victoriaShip": { "stack": ["4_14", "5_17", "5_14"], "small": ["3_16", "4_18", "2_11", "6_20", "3_21"], "carry": ["3_15", "6_02"] },
+    "yanShip": { "stack": ["4_23", "5_05", "5_12", "4_07", "6_02", "3_06", "6_17"], "small": [], "carry": ["4_23", "6_02"] },
+    "egirShip": { "stack": ["5_09", "1_03", "2_23", "3_10", "3_11", "6_03"], "small": ["4_11", "2_11", "6_20", "4_26", "6_11"], "carry": ["6_04"] },
+    "siracusaShip": { "stack": ["4_25", "5_17", "2_08", "5_12", "6_06"], "small": ["3_16", "4_18", "2_07"], "carry": ["3_14", "6_06"] },
+    "kjeragShip": { "stack": ["3_09", "5_07", "5_08", "3_07", "4_09"], "small": ["4_18", "3_26", "5_25", "6_10", "6_01", "5_06"], "carry": ["5_07"] }
+  },
+  "unsure": ["谢拉格 输出终端 VI (如果迅捷高)", "叙拉古 搭配小盟约 I / II / II", "阿戈尔 吞噬链 portraits", "精准 小盟约 IV (dark hair)"]
+}
