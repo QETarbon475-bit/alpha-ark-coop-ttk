@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "modes": ["mode_multi_abyss", "mode_multi_hard", "mode_multi_normal", "mode_multi_funny"],
+  "weights": "models/alpha-ark/econ-v0.3.2",
+  "level_then_third_until": 4,
+  "hantan_from": 5,
+  "hantan_until": 14
+}
