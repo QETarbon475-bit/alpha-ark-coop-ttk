@@ -4,8 +4,10 @@
 """
 import contextlib
 import io
+import json
 import random
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,6 +20,10 @@ from harness.core.opening import opening_view  # noqa: E402
 COOP, SOLO = "mode_multi_abyss", "mode_single_20"
 gd = load()
 policy = alpha.AlphaPolicy(ROOT / "models/alpha-ark/econ-v0.3.2")
+DEFAULT_CONFIG = fuzou.CONFIG
+RULES = {**fuzou.DEFAULTS, "level_then_third_until": 4, "hantan_from": 5}
+fuzou.CONFIG = Path(tempfile.mkdtemp()) / "fuzou.json"  # the rule checks run with both rules on
+fuzou.CONFIG.write_text(json.dumps(RULES), encoding="utf-8")
 HAN, KONG = "chess_char_4_27_a", "chess_char_3_16_a"
 tier1 = [k for k, c in gd.raw["chess"].items() if c.get("tier") == 1 and not c.get("isGolden") and not c.get("isDiy") and c.get("price")]
 tier4 = [k for k, c in gd.raw["chess"].items() if c.get("tier") == 4 and not c.get("isGolden") and not c.get("isDiy") and c.get("price")]
@@ -62,7 +68,7 @@ def scores(st, phase="econ"):
     seen = {}
 
     def extend(inputs, actions):
-        add, _ = fuzou.bias(st, phase, actions, gd, fuzou.DEFAULTS)
+        add, _ = fuzou.bias(st, phase, actions, gd, RULES)
         for a, x in zip(actions, add):
             seen[tuple(v for k, v in a.items() if k != "to")] = float(x)
         return inputs, actions
@@ -85,7 +91,7 @@ price = gd.chess(a)["price"]
 
 r, text = decide(state(rnd=2, funds=5 + price, **pair))
 check("R2, 1 本, 对子 + 第三张, 钱刚好够: 先升本", r["action"]["kind"] == "level", r)
-check("启用提示和原因写进日志", "已启用" in text, text)
+check("启用提示和原因写进日志", "已启用" in text and "先升本再拿第三张、寒檀 + 空弦" in text and "第 2 回合：先升 2 本" in text, text)
 s = scores(state(rnd=2, funds=5 + price - 1, **pair))
 check("钱差 1: 不强推升本", s.get(("level",)) in (None, 0.0), s)
 r, _ = decide(state(rnd=2, funds=price, level=2, up=7, **pair))
@@ -158,18 +164,18 @@ config, saved = fuzou.CONFIG, fuzou.CONFIG.read_text(encoding="utf-8")
 try:
     config.write_text("{坏的", encoding="utf-8")
     r, text = decide(st)
-    check("设置文件写坏: 用默认设置继续", r["action"]["kind"] == "level" and "默认设置" in text, (r, text))
-    config.write_text('{"level_then_third_until": "4", "hantan_until": 13}', encoding="utf-8")
+    check("设置文件写坏: 用默认设置继续", r == stock(st) and "默认设置" in text, (r, text))
+    config.write_text('{"level_then_third_until": "4", "hantan_from": 5}', encoding="utf-8")
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         got = fuzou.settings()
-    check("一项写错: 只有它用默认值", got["level_then_third_until"] == 4 and got["hantan_until"] == 13 and "填写有误" in out.getvalue(), got)
+    check("一项写错: 只有它用默认值", got["level_then_third_until"] == 0 and got["hantan_from"] == 5 and "填写有误" in out.getvalue(), got)
     config.write_text('{"enabled": false}', encoding="utf-8")
     r, text = decide(st)
     check("enabled: false 时和原版相同", r == stock(st) and not text, (r, text))
     config.write_text('{"weights": "models/alpha-ark/没有"}', encoding="utf-8")
     r, text = decide(st)
-    check("权重缺失: 改用启动器的模型", r["action"]["kind"] == "level" and "改用启动器" in text, (r, text))
+    check("权重缺失: 改用启动器的模型", r == stock(st) and "改用启动器" in text and "权重用启动器所选模型的" in text, (r, text))
 finally:
     config.write_text(saved, encoding="utf-8")
 
@@ -181,9 +187,29 @@ with contextlib.redirect_stdout(io.StringIO()):
     action, row = backend.decide(st, "prep", ctx=SimpleNamespace(actions=0, freezes=0), state=SimpleNamespace(game=0))
 check("完整决策链路给出升本指令", row["action"].lower().startswith("level"), row["action"])
 # The launcher's 多指挥官 pack: a 复奏 co-op match runs on the tested weights and never opens the pack.
-multi = alpha.AlphaPolicy(ROOT / "models/adapter/alpha-multi.zip")
+multi = alpha.AlphaPolicy(ROOT / "models/adapter/not-installed" / "alpha-multi.zip")
 with contextlib.redirect_stdout(io.StringIO()):
     r = multi.predict(st, "econ", stats=dict(steps=0, buys=0, sells=0, refreshes=0))
 check("选「AlphaArk 多指挥官」时同样生效", multi.alpha_multi and r["action"]["kind"] == "level", r)
+
+def cards(ids):
+    s = state(rnd=5, funds=8, hand=(a, b), board=(c,))
+    s["match"].update(sp=dict(cards=[dict(id=i, idx=n, kind="item", price=0) for n, i in enumerate(ids)], taken={}), spRound=True)
+    return s
+
+
+# As shipped: the v0.3.2 weights for every kind of decision, no rule.
+fuzou.CONFIG, multi._fuzou = DEFAULT_CONFIG, None
+check("随附设置就是默认设置", fuzou.settings() == fuzou.DEFAULTS and not fuzou.DEFAULTS["level_then_third_until"] and not fuzou.DEFAULTS["hantan_from"], fuzou.settings())
+items = [k for k, x in gd.raw["items"].items() if not x.get("isGolden")][:3]
+same = 0
+views = [(sample(), "econ") for _ in range(60)] + [(state(rnd=8, level=4, offer=(tier4[0], HAN, tier4[1])), "offer"), (cards(items), "card")]
+for s, phase in views:
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        r = multi.predict(s, phase, stats=dict(steps=0, buys=0, sells=0, refreshes=0))  # the pack's file does not exist here
+    same += r == stock(s, phase)
+check(f"默认设置 + 多指挥官: 买卖、三选一、选卡共 {len(views)} 个局面都等于 v0.3.2 的选择", same == len(views), same)
+r, text = decide(st)
+check("默认设置的日志写明权重和规则关闭", "权重 econ-v0.3.2，攻略规则：关" in text, text)
 print(f"\n{passed} 项通过, {failed} 项失败")
 sys.exit(bool(failed))

@@ -1,8 +1,10 @@
-"""复奏 co-op rules on top of AlphaArk's decisions, for ArkHarness (copied to harness/adapters/fuzou.py by install.py).
+"""复奏 in co-op with AlphaArk, for ArkHarness (copied to harness/adapters/fuzou.py by install.py).
 
-AlphaArk scores every legal action; these rules add to the scores of a few of them and leave the rest alone. They hold only in a
-joint simulation (联合模拟) whose commander is 复奏. The same rules were measured in this repository's simulator (engine/src/lab.rs,
-LAB={"pairUp":[4,0],"to":4,"then":{"when":["远见"],"from":5,"fav":{…}}}); `bias` mirrors that code.
+It holds only in a joint simulation (联合模拟) whose commander is 复奏, and does two things there:
+ 1. It plays the official econ-v0.3.2 weights. The launcher's 多指挥官 pack carries econ-v0.3.0 for this commander.
+ 2. Off by default: two rules of 复奏攻略 that add to the scores of a few actions. `bias` mirrors engine/src/lab.rs of this
+    repository, LAB={"pairUp":[4,0],"to":4,"then":{"when":["远见"],"from":5,"fav":{…}}}.
+Both were measured in that simulator. 使用说明.md has the numbers.
 
 Settings: config/fuzou.json. Any fault here falls back to AlphaArk's own choice.
 SPDX-License-Identifier: GPL-3.0-only
@@ -20,11 +22,11 @@ CONFIG = ROOT / "config/fuzou.json"
 DEFAULTS = {
     "enabled": True,
     "modes": ["mode_multi_abyss", "mode_multi_hard", "mode_multi_normal", "mode_multi_funny"],
-    # The economy weights the rules were tested with. null keeps the weights of the model chosen in the launcher.
+    # null keeps the weights of the model chosen in the launcher.
     "weights": "models/alpha-ark/econ-v0.3.2",
-    "level_then_third_until": 4,   # last round of 先升本再拿第三张; 0 switches the rule off
-    "hantan_from": 5,              # 寒檀 + 空弦 from this round …
-    "hantan_until": 14,            # … to this one; 寒檀 leaves the field afterwards. hantan_from 0 switches the rule off
+    "level_then_third_until": 0,   # last round of 先升本再拿第三张 (tested: 4); 0 switches the rule off
+    "hantan_from": 0,              # 寒檀 + 空弦 from this round (tested: 5); 0 switches the rule off
+    "hantan_until": 14,            # … to this one; 寒檀 leaves the field afterwards
 }
 
 
@@ -167,6 +169,15 @@ class Rules:
                 self.nets[path] = None
         return self.nets[path] or policy.net(st)
 
+    def describe(self):
+        path, on = self.cfg["weights"], []
+        if self.cfg["level_then_third_until"]:
+            on.append("先升本再拿第三张")
+        if self.cfg["hantan_from"]:
+            on.append("寒檀 + 空弦")
+        weights = f"权重 {Path(path).name}" if path and self.nets.get(path) else "权重用启动器所选模型的"
+        return f"{weights}，攻略规则：{'、'.join(on) or '关'}"
+
     def predict(self, policy, st, phase, options, predict):
         rnd = st["match"]["round"]
         if rnd != self.round:
@@ -174,7 +185,7 @@ class Rules:
         bent, seen = Bent(self.net(policy, st)), []
         if not self.told:
             self.told = True
-            say(f"v{VERSION} 已启用：联合模拟 + 复奏，按复奏攻略调整 AlphaArk 的选择。")
+            say(f"v{VERSION} 已启用：联合模拟 + 复奏，{self.describe()}。")
 
         def extend(inputs, actions):
             seen[:] = actions
@@ -218,7 +229,7 @@ def install(policy_class, predict):
         if rules is None:
             from ..catalog import load
             rules = self._fuzou = Rules(settings(), load())
-        if not rules.applies(st) or phase not in ("econ", "offer"):
+        if not rules.applies(st):
             return original(self, st, phase, **options)
         return rules.predict(self, st, phase, options, predict)
 
